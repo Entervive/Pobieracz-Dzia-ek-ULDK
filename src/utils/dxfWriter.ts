@@ -1,506 +1,276 @@
-import { type GeometryData } from "./geoConverter";
+import type { GeometryData, Position } from "./wkbParser";
 
-/**
- * Calculates the centroid and bounding box of a set of vertices.
- * It uses the proper formula for closed polygons and a bounding box
- * center for open polylines.
- * @param vertices The array of [x, y] coordinates.
- * @param isPolygon True if the vertices form a closed polygon.
- * @returns An object with the centroid coordinates, and the bounding box width and height.
- */
+type DxfShape =
+  | { type: "Point"; vertices: [Position] }
+  | { type: "Polyline"; vertices: Position[]; closed: boolean };
+
 function getGeometricInfo(
-  vertices: [number, number][],
+  vertices: Position[],
   isPolygon: boolean
-): {
-  centroid: { x: number; y: number };
-  bboxHeight: number;
-  bboxWidth: number;
-} {
+): { centroid: Position; bboxHeight: number; bboxWidth: number } {
   if (vertices.length === 0) {
-    return { centroid: { x: 0, y: 0 }, bboxHeight: 0, bboxWidth: 0 };
+    throw new Error("Cannot calculate DXF data for an empty geometry");
   }
 
-  let minX = Infinity,
-    minY = Infinity,
-    maxX = -Infinity,
-    maxY = -Infinity;
-
-  vertices.forEach(([x, y]) => {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of vertices) {
     minX = Math.min(minX, x);
-    minY = Math.min(minY, y);
     maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y);
     maxY = Math.max(maxY, y);
-  });
-
-  const bboxHeight = maxY - minY;
+  }
   const bboxWidth = maxX - minX;
-  const bboxCenter = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+  const bboxHeight = maxY - minY;
+  const bboxCenter: Position = [(minX + maxX) / 2, (minY + maxY) / 2];
 
-  // For open shapes (LineString) or single points, the center of the bounding box is a good enough centroid.
   if (!isPolygon || vertices.length < 3) {
-    return {
-      centroid: bboxCenter,
-      bboxHeight,
-      bboxWidth,
-    };
+    return { centroid: bboxCenter, bboxHeight, bboxWidth };
   }
 
-  // For polygons, calculate the true centroid.
-  let area = 0;
-  let cx = 0;
-  let cy = 0;
-  const n = vertices.length;
-
-  for (let i = 0; i < n; i++) {
-    const p1 = vertices[i];
-    const p2 = vertices[(i + 1) % n]; // Wrap around for the last segment
-    const crossProduct = p1[0] * p2[1] - p2[0] * p1[1];
-    area += crossProduct;
-    cx += (p1[0] + p2[0]) * crossProduct;
-    cy += (p1[1] + p2[1]) * crossProduct;
+  let twiceArea = 0;
+  let centroidX = 0;
+  let centroidY = 0;
+  for (let i = 0; i < vertices.length; i++) {
+    const current = vertices[i];
+    const next = vertices[(i + 1) % vertices.length];
+    const cross = current[0] * next[1] - next[0] * current[1];
+    twiceArea += cross;
+    centroidX += (current[0] + next[0]) * cross;
+    centroidY += (current[1] + next[1]) * cross;
   }
 
-  const signedArea = area / 2;
-
-  // Fallback to bounding box center for polygons with no area (e.g., a line)
-  if (Math.abs(signedArea) < 1e-9) {
-    return {
-      centroid: bboxCenter,
-      bboxHeight,
-      bboxWidth,
-    };
+  if (Math.abs(twiceArea) < 1e-9) {
+    return { centroid: bboxCenter, bboxHeight, bboxWidth };
   }
-
   return {
-    centroid: { x: cx / (6 * signedArea), y: cy / (6 * signedArea) },
+    centroid: [centroidX / (3 * twiceArea), centroidY / (3 * twiceArea)],
     bboxHeight,
     bboxWidth,
   };
 }
 
-/**
- * Determines if a point is inside a polygon using the ray-casting algorithm.
- * @param point The point to check, as [x, y].
- * @param vs The vertices of the polygon.
- * @returns True if the point is inside the polygon.
- */
-function pointInPolygon(point: [number, number], vs: [number, number][]): boolean {
-  const x = point[0],
-    y = point[1];
+function pointInPolygon(point: Position, vertices: Position[]): boolean {
   let inside = false;
-  for (let i = 0, j = vs.length - 1; i < vs.length; j = i++) {
-    const xi = vs[i][0],
-      yi = vs[i][1];
-    const xj = vs[j][0],
-      yj = vs[j][1];
-    const intersect =
-      yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi;
-    if (intersect) inside = !inside;
+  for (let i = 0, j = vertices.length - 1; i < vertices.length; j = i++) {
+    const [xi, yi] = vertices[i];
+    const [xj, yj] = vertices[j];
+    const intersects =
+      yi > point[1] !== yj > point[1] &&
+      point[0] < ((xj - xi) * (point[1] - yi)) / (yj - yi) + xi;
+    if (intersects) inside = !inside;
   }
   return inside;
 }
 
-/**
- * Finds a suitable point for a label inside a polygon, near its longest edge.
- * @param vertices The polygon's vertices.
- * @param textHeight The height of the text label, used for offsetting.
- * @returns The coordinates {x, y} for the text label.
- */
-function findInternalPointNearLongestEdge(
-  vertices: [number, number][],
-  textHeight: number
-): { x: number; y: number } {
-  if (vertices.length < 3) {
+function findLabelPosition(vertices: Position[], isPolygon: boolean): Position {
+  if (!isPolygon || vertices.length < 3) {
     return getGeometricInfo(vertices, false).centroid;
   }
 
-  let longestEdgeIndex = -1;
-  let maxLenSq = 0;
-
-  // 1. Find the longest edge
+  let longestEdgeIndex = 0;
+  let longestEdgeLength = 0;
   for (let i = 0; i < vertices.length; i++) {
-    const p1 = vertices[i];
-    const p2 = vertices[(i + 1) % vertices.length];
-    const dx = p2[0] - p1[0];
-    const dy = p2[1] - p1[1];
-    const lenSq = dx * dx + dy * dy;
-    if (lenSq > maxLenSq) {
-      maxLenSq = lenSq;
+    const current = vertices[i];
+    const next = vertices[(i + 1) % vertices.length];
+    const length = Math.hypot(next[0] - current[0], next[1] - current[1]);
+    if (length > longestEdgeLength) {
       longestEdgeIndex = i;
+      longestEdgeLength = length;
     }
   }
 
-  const p1 = vertices[longestEdgeIndex];
-  const p2 = vertices[(longestEdgeIndex + 1) % vertices.length];
-
-  // 2. Calculate midpoint of the longest edge
-  const midX = (p1[0] + p2[0]) / 2;
-  const midY = (p1[1] + p2[1]) / 2;
-
-  // 3. Calculate a normal vector
-  const dx = p2[0] - p1[0];
-  const dy = p2[1] - p1[1];
-  const len = Math.sqrt(maxLenSq);
-  const normX = -dy / len; // Perpendicular vector
-  const normY = dx / len;
-
-  // 4. Create two candidate points, offset from the midpoint
-  const offset = textHeight * 1.5; // Offset by 1.5x text height
-  const candidate1: [number, number] = [
-    midX + normX * offset,
-    midY + normY * offset,
-  ];
-  const candidate2: [number, number] = [
-    midX - normX * offset,
-    midY - normY * offset,
-  ];
-
-  // 5. Test which candidate is inside the polygon
-  if (pointInPolygon(candidate1, vertices)) {
-    return { x: candidate1[0], y: candidate1[1] };
+  const start = vertices[longestEdgeIndex];
+  const end = vertices[(longestEdgeIndex + 1) % vertices.length];
+  if (longestEdgeLength === 0) {
+    return getGeometricInfo(vertices, true).centroid;
   }
-  if (pointInPolygon(candidate2, vertices)) {
-    return { x: candidate2[0], y: candidate2[1] };
-  }
-
-  // Fallback: if both fail, try a smaller offset
-  const fallbackOffset = textHeight * 0.75;
-  const fallback1: [number, number] = [
-    midX + normX * fallbackOffset,
-    midY + normY * fallbackOffset,
+  const midpoint: Position = [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2];
+  const normal: Position = [
+    -(end[1] - start[1]) / longestEdgeLength,
+    (end[0] - start[0]) / longestEdgeLength,
   ];
-  if (pointInPolygon(fallback1, vertices)) {
-    return { x: fallback1[0], y: fallback1[1] };
-  }
-  const fallback2: [number, number] = [
-    midX - normX * fallbackOffset,
-    midY - normY * fallbackOffset,
-  ];
-  if (pointInPolygon(fallback2, vertices)) {
-    return { x: fallback2[0], y: fallback2[1] };
-  }
+  const { bboxHeight, bboxWidth } = getGeometricInfo(vertices, true);
+  const offset = Math.max(0.75, Math.min(bboxHeight, bboxWidth) / 25) * 1.5;
 
-  // Ultimate fallback: centroid
+  for (const direction of [1, -1]) {
+    const candidate: Position = [
+      midpoint[0] + normal[0] * offset * direction,
+      midpoint[1] + normal[1] * offset * direction,
+    ];
+    if (pointInPolygon(candidate, vertices)) return candidate;
+  }
   return getGeometricInfo(vertices, true).centroid;
 }
 
-/**
- * Creates a DXF file containing multiple plot geometries.
- * @param plots An array of objects, each containing geometry and a plotId.
- * @returns A Blob containing the DXF file content.
- */
+function getShapes(geometry: GeometryData): DxfShape[] {
+  switch (geometry.type) {
+    case "Point":
+      return [{ type: "Point", vertices: [geometry.coordinates] }];
+    case "MultiPoint":
+      return geometry.coordinates.map((point) => ({
+        type: "Point",
+        vertices: [point],
+      }));
+    case "LineString":
+      return [{ type: "Polyline", vertices: geometry.coordinates, closed: false }];
+    case "MultiLineString":
+      return geometry.coordinates.map((vertices) => ({
+        type: "Polyline",
+        vertices,
+        closed: false,
+      }));
+    case "Polygon":
+      return geometry.coordinates.map((vertices) => ({
+        type: "Polyline",
+        vertices,
+        closed: true,
+      }));
+    case "MultiPolygon":
+      return geometry.coordinates.flatMap((polygon) =>
+        polygon.map((vertices) => ({
+          type: "Polyline" as const,
+          vertices,
+          closed: true,
+        }))
+      );
+  }
+}
+
+function getLabelGeometry(geometry: GeometryData): {
+  vertices: Position[];
+  isPolygon: boolean;
+} {
+  switch (geometry.type) {
+    case "Point":
+      return { vertices: [geometry.coordinates], isPolygon: false };
+    case "MultiPoint":
+      return { vertices: geometry.coordinates, isPolygon: false };
+    case "LineString":
+      return { vertices: geometry.coordinates, isPolygon: false };
+    case "MultiLineString":
+      return { vertices: geometry.coordinates[0] ?? [], isPolygon: false };
+    case "Polygon":
+      return { vertices: geometry.coordinates[0] ?? [], isPolygon: true };
+    case "MultiPolygon":
+      return {
+        vertices: geometry.coordinates[0]?.[0] ?? [],
+        isPolygon: true,
+      };
+  }
+}
+
+function validateShapes(shapes: DxfShape[], plotId: string): void {
+  if (shapes.length === 0) {
+    throw new Error(`Parcel ${plotId} contains no geometry that DXF can export`);
+  }
+  for (const shape of shapes) {
+    const minimumVertices = shape.type === "Point" ? 1 : shape.closed ? 3 : 2;
+    if (shape.vertices.length < minimumVertices) {
+      throw new Error(`Parcel ${plotId} contains an incomplete geometry`);
+    }
+    if (
+      shape.vertices.some(
+        ([x, y]) => !Number.isFinite(x) || !Number.isFinite(y)
+      )
+    ) {
+      throw new Error(`Parcel ${plotId} contains invalid coordinates`);
+    }
+  }
+}
+
+function formatNumber(value: number): string {
+  return value.toFixed(4);
+}
+
+function appendPolyline(
+  vertices: Position[],
+  closed: boolean,
+  output: string[]
+): void {
+  output.push(
+    `0\nPOLYLINE\n8\n0\n66\n1\n70\n${closed ? 1 : 0}\n`
+  );
+  for (const [x, y] of vertices) {
+    output.push(`0\nVERTEX\n8\n0\n10\n${formatNumber(x)}\n20\n${formatNumber(y)}\n`);
+  }
+  output.push("0\nSEQEND\n");
+}
+
 export function createMultiPlotDXFFile(
   plots: { geometry: GeometryData; plotId: string }[]
 ): Blob {
-  // 1. Extract all vertices from all plots to calculate overall view parameters
-  let minX = Infinity,
-    minY = Infinity,
-    maxX = -Infinity,
-    maxY = -Infinity;
-
-  plots.forEach(({ geometry }) => {
-    let vertices: [number, number][] = [];
-    switch (geometry.type) {
-      case "Polygon":
-        vertices = geometry.coordinates[0] as [number, number][];
-        break;
-      case "LineString":
-        vertices = geometry.coordinates as [number, number][];
-        break;
-      case "Point":
-        vertices = [geometry.coordinates as [number, number]];
-        break;
-    }
-    vertices.forEach(([x, y]) => {
-      minX = Math.min(minX, x);
-      minY = Math.min(minY, y);
-      maxX = Math.max(maxX, x);
-      maxY = Math.max(maxY, y);
-    });
-  });
-
-  if (!isFinite(minX)) {
-    // No geometries to draw
-    return new Blob([""], { type: "application/dxf" });
+  if (plots.length === 0) {
+    throw new Error("At least one parcel is required to create a DXF file");
   }
 
-  // 2. Calculate VPORT parameters from the overall bounding box
-  const overallBboxHeight = maxY - minY;
-  const viewHeight = Math.max(10, overallBboxHeight * 1.2); // 20% padding
+  const plotShapes = plots.map(({ geometry, plotId }) => {
+    const shapes = getShapes(geometry);
+    validateShapes(shapes, plotId);
+    return { geometry, plotId, shapes };
+  });
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const { shapes } of plotShapes) {
+    for (const shape of shapes) {
+      for (const [x, y] of shape.vertices) {
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y);
+        maxY = Math.max(maxY, y);
+      }
+    }
+  }
   const viewCenterX = (minX + maxX) / 2;
   const viewCenterY = (minY + maxY) / 2;
   const aspectRatio = 1.5;
+  const viewHeight = Math.max(
+    10,
+    Math.max(maxY - minY, (maxX - minX) / aspectRatio) * 1.2
+  );
 
-  // 3. Build the "normalized" DXF header and tables
-  let dxfContent = `0
-SECTION
-2
-HEADER
-9
-$ACADVER
-1
-AC1009
-9
-$INSUNITS
-70
-6
-0
-ENDSEC
-0
-SECTION
-2
-TABLES
-0
-TABLE
-2
-VPORT
-70
-1
-0
-VPORT
-2
-*ACTIVE
-70
-0
-10
-0.0
-20
-0.0
-11
-${(viewHeight * aspectRatio).toFixed(4)}
-21
-${viewHeight.toFixed(4)}
-12
-${viewCenterX.toFixed(4)}
-22
-${viewCenterY.toFixed(4)}
-40
-${viewHeight.toFixed(4)}
-41
-${aspectRatio}
-71
-0
-72
-100
-0
-ENDTAB
-0
-TABLE
-2
-LTYPE
-70
-1
-0
-LTYPE
-2
-CONTINUOUS
-70
-64
-3
-Solid line
-72
-65
-73
-0
-40
-0.0
-0
-ENDTAB
-0
-TABLE
-2
-LAYER
-70
-1
-0
-LAYER
-2
-0
-70
-64
-62
-7
-6
-CONTINUOUS
-0
-ENDTAB
-0
-TABLE
-2
-STYLE
-70
-1
-0
-STYLE
-2
-STANDARD
-70
-0
-40
-0.0
-41
-1.0
-50
-0.0
-71
-0
-42
-1.0
-3
-txt
-4
+  const dxfContent: string[] = [
+    "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n6\n0\nENDSEC\n",
+    `0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nVPORT\n70\n1\n0\nVPORT\n2\n*ACTIVE\n70\n0\n10\n0.0\n20\n0.0\n11\n${formatNumber(viewHeight * aspectRatio)}\n21\n${formatNumber(viewHeight)}\n12\n${formatNumber(viewCenterX)}\n22\n${formatNumber(viewCenterY)}\n40\n${formatNumber(viewHeight)}\n41\n${aspectRatio}\n71\n0\n72\n100\n0\nENDTAB\n`,
+    "0\nTABLE\n2\nLTYPE\n70\n1\n0\nLTYPE\n2\nCONTINUOUS\n70\n64\n3\nSolid line\n72\n65\n73\n0\n40\n0.0\n0\nENDTAB\n",
+    "0\nTABLE\n2\nLAYER\n70\n1\n0\nLAYER\n2\n0\n70\n64\n62\n7\n6\nCONTINUOUS\n0\nENDTAB\n",
+    "0\nTABLE\n2\nSTYLE\n70\n1\n0\nSTYLE\n2\nSTANDARD\n70\n0\n40\n0.0\n41\n1.0\n50\n0.0\n71\n0\n42\n1.0\n3\ntxt\n4\n\n0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+  ];
 
-0
-ENDTAB
-0
-ENDSEC
-0
-SECTION
-2
-ENTITIES
-`;
-
-  // 4. Iterate through each plot and add its geometry and text to the ENTITIES section
-  plots.forEach(({ geometry, plotId }) => {
-    const { type, coordinates } = geometry;
-    const plotNumber = plotId.split(".").pop();
-
-    let plotVertices: [number, number][] = [];
-    let isPolygon = false;
-
-    switch (type) {
-      case "Polygon":
-        const ring = coordinates[0] as [number, number][];
-        plotVertices = ring;
-        isPolygon = true;
-        dxfContent += `0
-POLYLINE
-8
-0
-66
-1
-70
-1
-`; // 70 flag 1 = Closed polyline
-        ring.forEach(([x, y]) => {
-          dxfContent += `0
-VERTEX
-8
-0
-10
-${x.toFixed(4)}
-20
-${y.toFixed(4)}
-`;
-        });
-        dxfContent += `0
-SEQEND
-`;
-        break;
-
-      case "LineString":
-        const points = coordinates as [number, number][];
-        plotVertices = points;
-        dxfContent += `0
-POLYLINE
-8
-0
-66
-1
-70
-0
-`; // 70 flag 0 = Open polyline
-        points.forEach(([x, y]) => {
-          dxfContent += `0
-VERTEX
-8
-0
-10
-${x.toFixed(4)}
-20
-${y.toFixed(4)}
-`;
-        });
-        dxfContent += `0
-SEQEND
-`;
-        break;
-
-      case "Point":
-        const [x, y] = coordinates as [number, number];
-        plotVertices = [[x, y]];
-        dxfContent += `0
-POINT
-8
-0
-10
-${x.toFixed(4)}
-20
-${y.toFixed(4)}
-`;
-        break;
-    }
-
-    if (plotNumber && plotVertices.length > 0) {
-      const { bboxHeight, bboxWidth } = getGeometricInfo(
-        plotVertices,
-        isPolygon
-      );
-      const smallerDim = Math.min(bboxWidth, bboxHeight);
-      const textHeight = Math.max(1.0, smallerDim / 25);
-
-      let textPosition: { x: number; y: number };
-
-      if (isPolygon && plotVertices.length > 2) {
-        textPosition = findInternalPointNearLongestEdge(
-          plotVertices,
-          textHeight
+  for (const { geometry, plotId, shapes } of plotShapes) {
+    for (const shape of shapes) {
+      if (shape.type === "Point") {
+        const [x, y] = shape.vertices[0];
+        dxfContent.push(
+          `0\nPOINT\n8\n0\n10\n${formatNumber(x)}\n20\n${formatNumber(y)}\n`
         );
       } else {
-        // Fallback to centroid for points or lines
-        textPosition = getGeometricInfo(plotVertices, isPolygon).centroid;
+        appendPolyline(shape.vertices, shape.closed, dxfContent);
       }
-
-      dxfContent += `0
-TEXT
-8
-0
-10
-${textPosition.x.toFixed(4)}
-20
-${textPosition.y.toFixed(4)}
-40
-${textHeight.toFixed(4)}
-1
-${plotNumber}
-72
-4
-73
-2
-`;
     }
-  });
 
-  // 5. Add footer
-  dxfContent += `0
-ENDSEC
-0
-EOF
-`;
+    const { vertices, isPolygon } = getLabelGeometry(geometry);
+    if (vertices.length > 0) {
+      const { bboxHeight, bboxWidth } = getGeometricInfo(vertices, isPolygon);
+      const textHeight = Math.max(1, Math.min(bboxHeight, bboxWidth) / 25);
+      const [x, y] = findLabelPosition(vertices, isPolygon);
+      const label = plotId.split(".").pop()?.replace(/[^a-z\d/-]/gi, "") ?? "";
+      if (label) {
+        dxfContent.push(
+          `0\nTEXT\n8\n0\n10\n${formatNumber(x)}\n20\n${formatNumber(y)}\n40\n${formatNumber(textHeight)}\n1\n${label}\n72\n4\n73\n2\n`
+        );
+      }
+    }
+  }
 
-  return new Blob([dxfContent], { type: "application/dxf" });
+  dxfContent.push("0\nENDSEC\n0\nEOF\n");
+  return new Blob(dxfContent, { type: "application/dxf" });
 }
 
-/**
- * Creates a DXF file for a single plot geometry.
- * This is a convenience wrapper around createMultiPlotDXFFile.
- * @param geometry The geometry data.
- * @param plotId The ID of the plot.
- * @returns A Blob containing the DXF file content.
- */
-export function createDXFFile(
-  geometry: GeometryData,
-  plotId: string
-): Blob {
+export function createDXFFile(geometry: GeometryData, plotId: string): Blob {
   return createMultiPlotDXFFile([{ geometry, plotId }]);
 }

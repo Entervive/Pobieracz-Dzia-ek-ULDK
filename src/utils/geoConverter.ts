@@ -11,17 +11,20 @@ export type GeometryData = WKBGeometryData;
  * @returns The parsed geometry data object.
  */
 export function parseULDKResponse(data: string): GeometryData {
-  const lines = data.trim().split('\n');
+  const lines = data.trim().split(/\r?\n/);
 
-  // Check for error response from ULDK API
-  if (lines.length < 2 || lines[0].trim() !== '0') {
-    // The second line might contain an error message, join them for clarity.
-    throw new Error(`Invalid ULDK API response: ${lines.join(' ')}`);
+  if (lines.length < 2 || lines[0].trim() !== "0") {
+    const responseDetails = lines.slice(1).join(" ").trim().slice(0, 200);
+    throw new Error(
+      responseDetails
+        ? `ULDK rejected the request: ${responseDetails}`
+        : "ULDK returned an invalid or empty response"
+    );
   }
 
   const wkbHex = lines[1].trim();
   if (!wkbHex) {
-    throw new Error("Empty WKB data from ULDK API");
+    throw new Error("ULDK returned an empty geometry");
   }
 
   return parseWKB(wkbHex);

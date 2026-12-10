@@ -1,223 +1,92 @@
 # Pobieracz Działek ULDK
 
-Aplikacja webowa do pobierania geometrii działek geodezyjnych w formacie DXF z serwisu ULDK (Usługi Lokalizacji Działek Katastralnych) Głównego Urzędu Geodezji i Kartografii.
-
-<div align="center">
-
-![Status](https://img.shields.io/badge/Status-Active-brightgreen)
-![Version](https://img.shields.io/badge/Version-1.0.0-blue)
-![License](https://img.shields.io/badge/License-MIT-yellow)
-![React](https://img.shields.io/badge/React-18.0+-61DAFB?logo=react)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-3178C6?logo=typescript)
-![Tailwind](https://img.shields.io/badge/Tailwind_CSS-3.0+-06B6D4?logo=tailwindcss)
+Aplikacja webowa do pobierania geometrii działek geodezyjnych z serwisu ULDK (Usługi Lokalizacji Działek Katastralnych) Głównego Urzędu Geodezji i Kartografii.
 
 [🚀 Demo na żywo](https://uldk.entervive.pl/) · [🐛 Zgłoś błąd](https://github.com/Entervive/Pobieracz-Dzia-ek-ULDK/issues)
 
-</div>
+## Funkcje
 
-## 📋 Funkcje
+- Pobieranie geometrii działki na podstawie identyfikatora TERYT.
+- Podgląd działki na mapie Geoportalu.
+- Eksport do DXF, w tym geometrii wieloczęściowych i wszystkich pierścieni poligonów.
+- Wyszukiwanie sąsiadów przez próbkowanie zewnętrznych granic działki.
+- Czytelne błędy API, 20-sekundowy limit czasu żądania i ograniczona równoległość pobierania.
 
-- **Wyszukiwanie działek** - na dwa sposoby:
-  - Bezpośrednie wprowadzenie identyfikatora TERYT
-  - Konstruktor identyfikatora TERYT z rozwijanych list
-- **Pobieranie pojedynczych działek** - geometria w formacie DXF
-- **Pobieranie działek sąsiednich** - automatyczne wykrycie i pobranie działek graniczących
-- **Wizualizacja działek** - integracja z mapą Geoportalu
-- **Ograniczenia czasowe** - ochrona przed nadmiernym obciążeniem serwisu
-- **Responsywny interfejs** - dostosowany do urządzeń mobilnych
+Współrzędne są pobierane w układzie EPSG:2180. Pliki DXF mają charakter informacyjny i przed użyciem do celów prawnych powinny zostać zweryfikowane przez uprawnionego geodetę.
 
----
+## Technologie
 
-## 🚀 Technologie
+- React i TypeScript
+- Vite i Tailwind CSS
+- Lucide React
+- Vitest
 
-- **React** + **TypeScript** - framework frontendowy
-- **Tailwind CSS** - stylizacja
-- **Lucide React** - ikony
-- **Vite** - bundler i serwer deweloperski
+## Wymagania
 
-## 🚀 Szybki start
+- Node.js 18 lub nowszy
+- npm 9 lub nowszy
 
-```bash
-# Jeden wiersz do uruchomienia 🚀
-git clone https://github.com/Entervive/Pobieracz-Dzia-ek-ULDK.git && cd Pobieracz-Dzia-ek-ULDK && npm install && npm run dev
-```
-
-<details>
-<summary>📦 Szczegółowa instalacja</summary>
+## Uruchomienie lokalne
 
 ```bash
-# 1. Sklonuj repozytorium
 git clone https://github.com/Entervive/Pobieracz-Dzia-ek-ULDK.git
-
-# 2. Przejdź do katalogu
 cd Pobieracz-Dzia-ek-ULDK
-
-# 3. Zainstaluj zależności
-npm install
-
-# 4. Uruchom serwer deweloperski
+npm ci
 npm run dev
 ```
 
-</details>
+## Skrypty
 
-### 📋 Wymagania systemowe
+| Polecenie | Opis |
+| --- | --- |
+| `npm run dev` | Uruchamia serwer deweloperski Vite. |
+| `npm run test` | Uruchamia testy regresji Vitest. |
+| `npm run lint` | Sprawdza kod za pomocą ESLint. |
+| `npx tsc --noEmit -p tsconfig.app.json` | Sprawdza typy aplikacji TypeScript. |
+| `npm run build` | Tworzy produkcyjny build. |
+| `npm run preview` | Udostępnia lokalny podgląd buildu. |
 
-![Node.js](https://img.shields.io/badge/Node.js-18.0+-339933?logo=node.js)
-![npm](https://img.shields.io/badge/npm-9.0+-CB3837?logo=npm)
-![Modern Browser](https://img.shields.io/badge/Browser-Modern-orange)
+## Jak używać
 
-<table>
-<tr>
-<td><strong>Node.js</strong></td>
-<td>18.0 lub nowszy</td>
-</tr>
-<tr>
-<td><strong>npm</strong></td>
-<td>9.0 lub nowszy</td>
-</tr>
-<tr>
-<td><strong>Przeglądarka</strong></td>
-<td>Chrome 90+, Firefox 88+, Safari 14+</td>
-</tr>
-<tr>
-<td><strong>Pamięć RAM</strong></td>
-<td>Minimum 1GB</td>
-</tr>
-</table>
+1. Wprowadź identyfikator działki, np. `141201_1.0001.6509`.
+2. Wybierz podgląd na mapie, pobranie pojedynczego pliku DXF lub pobranie działek sąsiednich.
 
-## 🔧 Skrypty npm
+## API i ograniczenia
 
-| Komenda           | Opis                          |
-| ----------------- | ----------------------------- |
-| `npm run dev`     | Uruchamia serwer deweloperski |
-| `npm run build`   | Tworzy build produkcyjny      |
-| `npm run preview` | Podgląd buildu                |
+Aplikacja korzysta z publicznego API ULDK: `GetParcelById` do pobierania geometrii oraz `GetParcelByXY` do wyszukiwania działki przy współrzędnych. Żądania są wykonywane bezpośrednio z przeglądarki; lokalny limit równoległości nie zastępuje limitów ani zasad korzystania z usługi po stronie GUGiK.
 
-## 📖 Użycie
+Wyszukiwanie sąsiadów sprawdza do 20 punktów na zewnętrznej granicy działki i wykonuje maksymalnie 3 żądania ULDK równocześnie. Pobieranie geometrii znalezionych działek również używa tej samej granicy równoległości. Jeśli część żądań się nie powiedzie, plik może zawierać tylko działki, których geometrie udało się pobrać. Próbkowanie nie gwarantuje wykrycia każdej działki przylegającej do bardzo złożonej granicy.
 
-### Wyszukiwanie po ID
+DXF zachowuje granice zewnętrzne i wewnętrzne jako polilinie, ale nie koduje topologii ani wypełnienia obiektów. Aplikacja wymaga połączenia z internetem i dostępności serwisów ULDK oraz Geoportalu.
 
-1. Wprowadź identyfikator TERYT działki (np. `141201_1.0001.6509`)
-2. Kliknij "Pokaż" aby zobaczyć działkę na mapie
-3. Kliknij "Pobierz" aby pobrać plik DXF
+## Struktura projektu
 
-### Konstruktor TERYT
-
-1. Wybierz kolejno: województwo, powiat, gminę
-2. Wprowadź numer obrębu (4 cyfry)
-3. Wprowadź numer działki
-4. Identyfikator zostanie automatycznie skonstruowany
-
-### Pobieranie działek sąsiednich
-
-1. Wprowadź identyfikator działki centralnej
-2. Kliknij "Sąsiednie" aby pobrać wszystkie graniczące działki w jednym pliku DXF
-
-## 🏗️ Architektura projektu
-
-```
+```text
 src/
-├── 📁 components/           # Komponenty UI
-│   └── 📄 Footer.tsx       # Stopka z informacjami
-├── 📁 data/                # Dane statyczne
-│   └── 📄 teryt.ts         # Struktura TERYT
-├── 📁 pages/               # Strony aplikacji
-│   ├── 📄 PrivacyPolicy.tsx
-│   └── 📄 TermsOfService.tsx
-├── 📁 utils/               # Narzędzia pomocnicze
-│   ├── 📄 dxfWriter.ts     # Generator DXF
-│   └── 📄 geoConverter.ts  # Parser geometrii
-├── 📁 types/               # Definicje typów
-│   └── 📄 index.ts
-├── 📄 App.tsx              # Główny komponent
-├── 📄 main.tsx             # Punkt wejścia
-└── 📄 index.css            # Style globalne
+├── App.tsx
+├── index.css
+├── main.tsx
+└── utils/
+    ├── dxfWriter.ts
+    ├── geoConverter.ts
+    ├── nearbyParcels.ts
+    ├── uldkApi.ts
+    └── wkbParser.ts
+tests/
+├── dxfWriter.test.ts
+├── nearbyParcels.test.ts
+├── uldkApi.test.ts
+└── wkbParser.test.ts
 ```
 
-## 🔌 API
+## Źródła danych i kontakt
 
-Aplikacja korzysta z publicznego API ULDK:
+- **ULDK** — Główny Urząd Geodezji i Kartografii
+- **Geoportal** — wizualizacja działek
+- **Identyfikatory TERYT** — używane do wskazania działki
 
-- `GetParcelById` - pobieranie geometrii działki po ID
-- `GetParcelByXY` - wyszukiwanie działki po współrzędnych
+Projekt stworzony przez **Entervive "Aleksander Staszków"** dla spółki **Geomal usługi geodezyjne**. W sprawach technicznych lub prawnych skontaktuj się przez adres: aleksander.staszkow@entervive.pl.
 
-## ⚠️ Ograniczenia i wymagania
+## Licencja
 
-<table>
-<tr>
-<td>
-
-### 🚦 Rate Limiting
-
-![Limit](https://img.shields.io/badge/Limit-1%2F60s-red)
-
-- **Częstotliwość:** 1 zapytanie/60s
-- **Ochrona:** Automatyczny cooldown
-- **Powód:** Ochrona serwisu ULDK
-
-</td>
-<td>
-
-### 📊 Obsługiwane formaty
-
-![DXF](https://img.shields.io/badge/DXF-✅-brightgreen)
-![Point](https://img.shields.io/badge/Point-✅-brightgreen)
-![Polygon](https://img.shields.io/badge/Polygon-✅-brightgreen)
-
-- **Geometria:** Point, Polygon
-- **Eksport:** DXF
-- **Współrzędne:** EPSG:2180
-
-</td>
-</tr>
-</table>
-
-### ⚖️ Zastrzeżenia prawne
-
-> ⚠️ > **Pliki DXF mają charakter informacyjny** i nie mogą być podstawą do celów prawnych bez weryfikacji przez uprawnionego geodetę.
-
-> ⚠️ > **Dokładność danych** zależy od aktualności baz danych GUGiK. Zawsze weryfikuj dane w urzędzie.
-
-<details>
-<summary>📋 Pełna lista ograniczeń</summary>
-
-- ❌ Brak obsługi geometrii LineString
-- ❌ Brak eksportu do innych formatów (SHP, KML)
-- ❌ Brak API dla użytkowników zewnętrznych
-- ❌ Brak cache'owania wyników
-- ⚠️ Zależność od dostępności serwisu ULDK
-- ⚠️ Ograniczona liczba zapytań równoczesnych
-
-</details>
-
-## 📄 Licencja
-
-Projekt stworzony przez **Entervive "Aleksander Staszków"** dla spółki **Geomal usługi geodezyjne**.
-
-## 🔗 Źródła danych
-
-- **ULDK** - Główny Urząd Geodezji i Kartografii
-- **Geoportal** - wizualizacja działek
-- **Dane TERYT** - publiczne rejestry terytorialne
-
-## 📞 Kontakt
-
-W przypadku pytań technicznych lub prawnych, skontaktuj się ze mną aleksander.staszkow@entervive.pl.
-
-## 📊 Statystyki
-
-<div align="center">
- 
-![GitHub Stars](https://img.shields.io/github/stars/Entervive/Pobieracz-Dzia-ek-ULDK?style=social)
-![GitHub Forks](https://img.shields.io/github/forks/Entervive/Pobieracz-Dzia-ek-ULDK?style=social)
-![GitHub Issues](https://img.shields.io/github/issues/Entervive/Pobieracz-Dzia-ek-ULDK)
-![GitHub Pull Requests](https://img.shields.io/github/issues-pr/Entervive/Pobieracz-Dzia-ek-ULDK)
-![GitHub Last Commit](https://img.shields.io/github/last-commit/Entervive/Pobieracz-Dzia-ek-ULDK)
-![GitHub Code Size](https://img.shields.io/github/languages/code-size/Entervive/Pobieracz-Dzia-ek-ULDK)
-
-</div>
-
----
-
-**Zastrzeżenie**: Aplikacja wykorzystuje publiczne dane GUGiK. Wygenerowane pliki DXF mają charakter informacyjny i nie mogą być podstawą do celów prawnych bez weryfikacji przez uprawnionego geodetę.
+Projekt jest udostępniony na licencji MIT. Szczegóły znajdują się w pliku [LICENSE](LICENSE).
